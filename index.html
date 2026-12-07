@@ -1165,9 +1165,9 @@
 
       <div class="timer-controls">
         <div class="quick-duration-group" aria-label="Quick focus durations">
-          <button type="button" class="quick-duration-btn" onclick="setQuickDuration('15m', this)">15m</button>
-          <button type="button" class="quick-duration-btn active" onclick="setQuickDuration('25m', this)">25m</button>
-          <button type="button" class="quick-duration-btn" onclick="setQuickDuration('50m', this)">50m</button>
+          <button type="button" class="quick-duration-btn" data-dur="15m" onclick="setQuickDuration('15m', this)">15m</button>
+          <button type="button" class="quick-duration-btn active" data-dur="25m" onclick="setQuickDuration('25m', this)">25m</button>
+          <button type="button" class="quick-duration-btn" data-dur="50m" onclick="setQuickDuration('50m', this)">50m</button>
         </div>
         <input id="timeInput" value="25m" placeholder="დრო (მაგ. 25წ, 1სთ30წ, 90წმ)" data-i18n="timerPlaceholder"
           onfocus="this.placeholder = ''" onblur="this.placeholder = t('timerPlaceholder')" autocomplete="off" />
@@ -1380,9 +1380,9 @@
         welcomeSubhead: "აირჩიე დრო და მოხარშე ერთი ფოკუს-სესია.",
         namePlaceholder: "რა გქვია?",
         statusReady: "შეეხე დროს დასაწყებად, ან ჩაწერე შენი და დააჭირე დაწყებას.",
-        statusSwitched: "გადაირთო {t}-ზე",
+        statusSwitched: "გადაირთო: {t}",
         statusExtended: "ახლა {t} · შესრულდა {d}, დარჩა {r}",
-        statusFinishNow: "უკვე გაქვს {d}. დასასრულებლად კიდევ შეეხე {t}-ს.",
+        statusFinishNow: "უკვე გაქვს {d}. დასასრულებლად კიდევ შეეხე ღილაკს {t}.",
         undoStarted: "დაიწყო {t}",
         btnUndo: "გაუქმება",
         statusFocusing: "ხინკალი იხარშება...",
@@ -1468,6 +1468,7 @@
       const langBtn = document.getElementById('langToggleBtn');
       if (langBtn) langBtn.textContent = currentLang === 'en' ? '🇬🇪 KA' : '🇺🇸 EN';
       if (pauseBtn) pauseBtn.textContent = isPaused ? t('btnResume') : t('btnPause');
+      if (typeof relabelPresets === 'function') relabelPresets();
 
       // Notify active dynamic components
       updateGreeting();
@@ -2100,11 +2101,20 @@
     //  - new length not longer than time already done: second tap within 4 s finishes the session now.
     let pendingSwitch = null, pendingSwitchTimer = null, undoTimer = null, autoStartedAt = 0;
 
+    // Time labels follow the language: 25m / 25 წთ, 30s / 30 წმ, 1h30m / 1 სთ 30 წთ (David 2026-12-07).
     function fmtDur(sec) {
       sec = Math.max(0, Math.round(sec));
-      if (sec < 60) return sec + 's';
+      const ka = currentLang === 'ka';
+      const S = ka ? ' წმ' : 's', M = ka ? ' წთ' : 'm', H = ka ? ' სთ' : 'h', J = ka ? ' ' : '';
+      if (sec < 60) return sec + S;
       const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
-      return h ? (h + 'h' + (m ? m + 'm' : '')) : (m + 'm');
+      return h ? (h + H + (m ? J + m + M : '')) : (m + M);
+    }
+
+    function presetLabel(value) { const n = parseTime(value); return n ? fmtDur(n) : value; }
+
+    function relabelPresets() {
+      document.querySelectorAll('.quick-duration-btn[data-dur]').forEach(b => { b.textContent = presetLabel(b.dataset.dur); });
     }
 
     function markPreset(selectedButton) {
@@ -2141,14 +2151,14 @@
         timeInput.value = value;
         markPreset(selectedButton);
         startTimer();
-        if (seconds > 0) { showUndo(value); statusMessage.textContent = t('statusSwitched').replace('{t}', value); }
+        if (seconds > 0) { showUndo(value); statusMessage.textContent = t('statusSwitched').replace('{t}', presetLabel(value)); }
         return;
       }
 
       if (newTotal <= elapsed) {                // shorter than what is already done
         if (confirming) { hideUndo(); finishTimer(); return; }
         pendingSwitch = value;
-        statusMessage.textContent = t('statusFinishNow').replace('{d}', fmtDur(elapsed)).replace('{t}', value);
+        statusMessage.textContent = t('statusFinishNow').replace('{d}', fmtDur(elapsed)).replace('{t}', presetLabel(value));
         pendingSwitchTimer = setTimeout(() => {
           pendingSwitch = null;
           statusMessage.textContent = isPaused ? t('statusPaused') : t('statusFocusing');
@@ -2166,14 +2176,14 @@
       markPreset(selectedButton);
       updateDisplay(seconds);
       saveTimerState();
-      statusMessage.textContent = t('statusExtended').replace('{t}', value).replace('{d}', fmtDur(elapsed)).replace('{r}', fmtDur(remaining));
+      statusMessage.textContent = t('statusExtended').replace('{t}', presetLabel(value)).replace('{d}', fmtDur(elapsed)).replace('{r}', fmtDur(remaining));
     }
 
     function showUndo(value) {
       const btn = document.getElementById('undoStartBtn');
       if (!btn) return;
       autoStartedAt = Date.now();
-      btn.textContent = `${t('undoStarted').replace('{t}', value)} · ${t('btnUndo')}`;
+      btn.textContent = `${t('undoStarted').replace('{t}', presetLabel(value))} · ${t('btnUndo')}`;
       btn.hidden = false;
       clearTimeout(undoTimer);
       undoTimer = setTimeout(hideUndo, 5000);

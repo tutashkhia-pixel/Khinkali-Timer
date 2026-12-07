@@ -1326,7 +1326,9 @@
         welcomeSubhead: "Pick a time and cook one focused session.",
         namePlaceholder: "What is your name?",
         statusReady: "Tap a time to start, or type your own and press Start.",
-        statusTapAgain: "Tap {t} again to switch. This ends the current session.",
+        statusSwitched: "Switched to {t}",
+        statusExtended: "Now {t} · {d} done, {r} to go",
+        statusFinishNow: "You've already done {d}. Tap {t} again to finish now.",
         undoStarted: "Started {t}",
         btnUndo: "Undo",
         statusFocusing: "Khinkali is boiling...",
@@ -1378,7 +1380,9 @@
         welcomeSubhead: "აირჩიე დრო და მოხარშე ერთი ფოკუს-სესია.",
         namePlaceholder: "რა გქვია?",
         statusReady: "შეეხე დროს დასაწყებად, ან ჩაწერე შენი და დააჭირე დაწყებას.",
-        statusTapAgain: "გადასართავად კიდევ შეეხე {t}-ს. მიმდინარე სესია დასრულდება.",
+        statusSwitched: "გადაირთო {t}-ზე",
+        statusExtended: "ახლა {t} · შესრულდა {d}, დარჩა {r}",
+        statusFinishNow: "უკვე გაქვს {d}. დასასრულებლად კიდევ შეეხე {t}-ს.",
         undoStarted: "დაიწყო {t}",
         btnUndo: "გაუქმება",
         statusFocusing: "ხინკალი იხარშება...",
@@ -2090,30 +2094,79 @@
       }
     });
 
-    // One tap starts (David 2026-12-07): picking a time when nothing is running starts the timer.
-    // While a session is running or paused, a preset needs a second tap within 4 s, so a stray tap never ends a session.
+    // One tap starts (David 2026-12-07). Mid-session taps (David 2026-12-07, round 2):
+    //  - first 60 s: a quick fix, switch at once (Undo still offered);
+    //  - later: change the LENGTH of the current session and keep progress;
+    //  - new length not longer than time already done: second tap within 4 s finishes the session now.
     let pendingSwitch = null, pendingSwitchTimer = null, undoTimer = null, autoStartedAt = 0;
 
+    function fmtDur(sec) {
+      sec = Math.max(0, Math.round(sec));
+      if (sec < 60) return sec + 's';
+      const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+      return h ? (h + 'h' + (m ? m + 'm' : '')) : (m + 'm');
+    }
+
+    function markPreset(selectedButton) {
+      document.querySelectorAll('.quick-duration-btn').forEach(btn => btn.classList.remove('active'));
+      if (selectedButton) selectedButton.classList.add('active');
+    }
+
+    function quietStop() {
+      timerWorker.postMessage({ command: 'stop' });
+      stopKhinkaliCooking();
+      seconds = 0; targetEndTime = 0; isPaused = false;
+      localStorage.removeItem('khinkaliActiveTimer');
+    }
+
     function setQuickDuration(value, selectedButton) {
-      const sessionActive = seconds > 0;
-      if (sessionActive && pendingSwitch !== value) {
+      clearTimeout(pendingSwitchTimer);
+      const confirming = pendingSwitch === value;
+      pendingSwitch = null;
+
+      if (seconds <= 0) {                       // nothing running: one tap starts
+        timeInput.value = value;
+        markPreset(selectedButton);
+        startTimer();
+        if (seconds > 0) showUndo(value);
+        return;
+      }
+
+      const elapsed = getElapsedFocusSeconds();
+      const newTotal = parseTime(value);
+      if (!newTotal) return;
+
+      if (elapsed < 60) {                       // quick fix right after starting
+        quietStop();
+        timeInput.value = value;
+        markPreset(selectedButton);
+        startTimer();
+        if (seconds > 0) { showUndo(value); statusMessage.textContent = t('statusSwitched').replace('{t}', value); }
+        return;
+      }
+
+      if (newTotal <= elapsed) {                // shorter than what is already done
+        if (confirming) { hideUndo(); finishTimer(); return; }
         pendingSwitch = value;
-        clearTimeout(pendingSwitchTimer);
-        statusMessage.textContent = t('statusTapAgain').replace('{t}', value);
+        statusMessage.textContent = t('statusFinishNow').replace('{d}', fmtDur(elapsed)).replace('{t}', value);
         pendingSwitchTimer = setTimeout(() => {
           pendingSwitch = null;
           statusMessage.textContent = isPaused ? t('statusPaused') : t('statusFocusing');
         }, 4000);
         return;
       }
-      pendingSwitch = null;
-      clearTimeout(pendingSwitchTimer);
+
+      // change the length, keep progress
+      const remaining = newTotal - elapsed;
+      totalDurationSeconds = newTotal;
+      if (isPaused) remainingWhenPaused = remaining * 1000;
+      else targetEndTime = Date.now() + remaining * 1000;
+      seconds = remaining;
       timeInput.value = value;
-      document.querySelectorAll('.quick-duration-btn').forEach(btn => btn.classList.remove('active'));
-      if (selectedButton) selectedButton.classList.add('active');
-      if (sessionActive) resetTimer();
-      startTimer();
-      if (seconds > 0) showUndo(value);
+      markPreset(selectedButton);
+      updateDisplay(seconds);
+      saveTimerState();
+      statusMessage.textContent = t('statusExtended').replace('{t}', value).replace('{d}', fmtDur(elapsed)).replace('{r}', fmtDur(remaining));
     }
 
     function showUndo(value) {

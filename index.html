@@ -769,6 +769,17 @@
       }
     }
 
+    .undo-start-btn {
+      margin-top: 0.5rem;
+      background: rgba(255,255,255,0.12);
+      border: 1px solid rgba(255,255,255,0.25);
+      color: #fff;
+      border-radius: 999px;
+      padding: 6px 16px;
+      font-size: 0.95rem;
+      cursor: pointer;
+    }
+
     #statusMessage {
       margin-top: 1.5rem;
       font-size: 1.2rem;
@@ -1150,6 +1161,7 @@
       </div>
       <div id="countdown" class="timer">00:00</div>
       <div id="statusMessage">დავიწყოთ?</div>
+      <button type="button" id="undoStartBtn" class="undo-start-btn" onclick="undoAutoStart()" hidden></button>
 
       <div class="timer-controls">
         <div class="quick-duration-group" aria-label="Quick focus durations">
@@ -1272,7 +1284,7 @@
       <span class="footer-separator">|</span>
       <a href="./terms.html" style="color: inherit; text-decoration: none; border-bottom: 1px dotted rgba(255,255,255,0.4);">Terms of Service</a>
       <span class="footer-separator">|</span>
-      <span>Contact: <a href="mailto:hello@techedgelabs.com" style="color: inherit; text-decoration: none; border-bottom: 1px dotted rgba(255,255,255,0.4);">hello@techedgelabs.com</a></span>
+      <span>Contact: <a href="mailto:support@techedgelabs.ai" style="color: inherit; text-decoration: none; border-bottom: 1px dotted rgba(255,255,255,0.4);">support@techedgelabs.ai</a></span>
     </div>
     <small style="opacity: 0.5;" data-i18n="footerText">Khinkali Timer v2.0 &copy; 2026 TechEdge Labs LLC</small>
   </footer>
@@ -1313,7 +1325,10 @@
         welcomeGreeting: "Ready to focus?",
         welcomeSubhead: "Pick a time and cook one focused session.",
         namePlaceholder: "What is your name?",
-        statusReady: "Press Start when you're ready.",
+        statusReady: "Tap a time to start, or type your own and press Start.",
+        statusTapAgain: "Tap {t} again to switch. This ends the current session.",
+        undoStarted: "Started {t}",
+        btnUndo: "Undo",
         statusFocusing: "Khinkali is boiling...",
         statusPaused: "⏸ Paused",
         statusPausedRestored: "⏸ Paused (Restored)",
@@ -1362,7 +1377,10 @@
         welcomeGreeting: "მზად ხარ ფოკუსისთვის?",
         welcomeSubhead: "აირჩიე დრო და მოხარშე ერთი ფოკუს-სესია.",
         namePlaceholder: "რა გქვია?",
-        statusReady: "როცა მზად იქნები, დააჭირე დაწყებას.",
+        statusReady: "შეეხე დროს დასაწყებად, ან ჩაწერე შენი და დააჭირე დაწყებას.",
+        statusTapAgain: "გადასართავად კიდევ შეეხე {t}-ს. მიმდინარე სესია დასრულდება.",
+        undoStarted: "დაიწყო {t}",
+        btnUndo: "გაუქმება",
         statusFocusing: "ხინკალი იხარშება...",
         statusPaused: "⏸ შესვენება",
         statusPausedRestored: "⏸ შესვენება (აღდგენილი)",
@@ -2007,6 +2025,7 @@
 
     function togglePause() {
       if (seconds <= 0) return;
+      hideUndo();
       isPaused = !isPaused;
 
       if (isPaused) {
@@ -2035,6 +2054,7 @@
     }
 
     function resetTimer() {
+      hideUndo();
       timerWorker.postMessage({ command: 'stop' });
       stopKhinkaliCooking();
       document.getElementById('khinkaliIcon').classList.remove('cooked');
@@ -2070,13 +2090,64 @@
       }
     });
 
+    // One tap starts (David 2026-12-07): picking a time when nothing is running starts the timer.
+    // While a session is running or paused, a preset needs a second tap within 4 s, so a stray tap never ends a session.
+    let pendingSwitch = null, pendingSwitchTimer = null, undoTimer = null, autoStartedAt = 0;
+
     function setQuickDuration(value, selectedButton) {
+      const sessionActive = seconds > 0;
+      if (sessionActive && pendingSwitch !== value) {
+        pendingSwitch = value;
+        clearTimeout(pendingSwitchTimer);
+        statusMessage.textContent = t('statusTapAgain').replace('{t}', value);
+        pendingSwitchTimer = setTimeout(() => {
+          pendingSwitch = null;
+          statusMessage.textContent = isPaused ? t('statusPaused') : t('statusFocusing');
+        }, 4000);
+        return;
+      }
+      pendingSwitch = null;
+      clearTimeout(pendingSwitchTimer);
       timeInput.value = value;
       document.querySelectorAll('.quick-duration-btn').forEach(btn => btn.classList.remove('active'));
       if (selectedButton) selectedButton.classList.add('active');
-      if (seconds <= 0 && !isPaused) {
-        statusMessage.textContent = t('statusReady');
-      }
+      if (sessionActive) resetTimer();
+      startTimer();
+      if (seconds > 0) showUndo(value);
+    }
+
+    function showUndo(value) {
+      const btn = document.getElementById('undoStartBtn');
+      if (!btn) return;
+      autoStartedAt = Date.now();
+      btn.textContent = `${t('undoStarted').replace('{t}', value)} · ${t('btnUndo')}`;
+      btn.hidden = false;
+      clearTimeout(undoTimer);
+      undoTimer = setTimeout(hideUndo, 5000);
+    }
+
+    function hideUndo() {
+      const btn = document.getElementById('undoStartBtn');
+      if (btn) btn.hidden = true;
+      clearTimeout(undoTimer);
+    }
+
+    function undoAutoStart() {
+      hideUndo();
+      if (Date.now() - autoStartedAt > 6000) return;
+      // Cancel quietly: no partial focus time credited, no reset sound.
+      timerWorker.postMessage({ command: 'stop' });
+      stopKhinkaliCooking();
+      document.querySelector('.dashboard').classList.remove('focus-mode-active');
+      seconds = 0;
+      targetEndTime = 0;
+      isPaused = false;
+      updateDisplay(seconds);
+      pauseBtn.textContent = t('btnPause');
+      statusMessage.textContent = t('statusReady');
+      updateTimerControls(seconds);
+      localStorage.removeItem('khinkaliActiveTimer');
+      window.postMessage({ type: "KHINKALI_TIMER", state: "stopped" }, "*");
     }
 
     document.addEventListener('keydown', function (event) {
